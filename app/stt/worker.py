@@ -36,20 +36,37 @@ class STTWorker:
 
             try:
 
-                segment = (
+                segment_result = (
                     self.segmenter.process(
                         chunk
                     )
                 )
 
-                if segment is None:
+                if segment_result is None:
                     continue
+
+                # -------------------------
+                # VAD 결과
+                # -------------------------
+
+                segment = segment_result["audio"]
+
+                start_time = (
+                    segment_result["start_time"]
+                )
+
+                end_time = (
+                    segment_result["end_time"]
+                )
 
                 print(
                     "[STT Worker] "
                     "Transcribing..."
                 )
 
+                # Whisper는 CPU를 오래 점유할 수 있으므로
+                # asyncio event loop를 막지 않도록
+                # 별도 thread에서 실행한다.
                 result = await asyncio.to_thread(
                     self.stt.transcribe,
                     segment,
@@ -59,6 +76,13 @@ class STTWorker:
 
                 if not text:
                     continue
+
+                # -------------------------
+                # 시간 정보 추가
+                # -------------------------
+
+                result["start_time"] = start_time
+                result["end_time"] = end_time
 
                 await self.result_queue.put(
                     result

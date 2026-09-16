@@ -187,9 +187,17 @@ async def process_results(
 
             caption = Caption(
                 source_language=source_language,
-                source_text=text,
+                source_text=text,   
                 translations=translations,
-            )
+                start_time=result.get(
+                    "start_time",
+                    0.0,
+                ),
+                end_time=result.get(
+                    "end_time",
+                    0.0,
+            ),
+        )
 
             # =========================
             # WebSocket
