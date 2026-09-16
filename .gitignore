@@ -89,6 +89,10 @@ stream_caption.txt
 runtime/
 output/
 
+# Application source
+!app/output/
+!app/output/**
+
 
 # =========================
 # Whisper / AI Model Cache
