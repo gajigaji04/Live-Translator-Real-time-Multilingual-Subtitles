@@ -1,6 +1,8 @@
 import asyncio
 import time
 
+from app.server.http import OverlayServer
+
 from app.audio.microphone import MicrophoneStream
 from app.config import (
     TARGET_LANGUAGES,
@@ -360,9 +362,22 @@ async def main():
 
     translator = Translator()
 
+    # =========================
+    # WebSocket Server
+    # =========================
+
     server = CaptionServer(
         WS_HOST,
         WS_PORT,
+    )
+
+    # =========================
+    # Overlay HTTP Server
+    # =========================
+
+    overlay_server = OverlayServer(
+        "localhost",
+        3000,
     )
 
     output = TextFileOutput(
@@ -374,6 +389,12 @@ async def main():
     # =========================
 
     await server.start()
+
+    # =========================
+    # Overlay HTTP Server
+    # =========================
+
+    await overlay_server.start()
 
     # =========================
     # Tasks
