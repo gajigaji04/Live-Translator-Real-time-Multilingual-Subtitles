@@ -212,31 +212,6 @@ async def process_results(
             # =========================
 
             # OBS에서 사용할 기본 언어.
-            # 현재는 일본어를 우선 사용한다.
-
-            output_text = ""
-
-            if "JA" in translations:
-
-                output_text = translations["JA"]
-
-            elif "EN" in translations:
-
-                output_text = translations["EN"]
-
-            elif "ZH" in translations:
-
-                output_text = translations["ZH"]
-
-            else:
-
-                output_text = text
-
-            if output_text:
-
-                await output.write(
-                    output_text
-                )
 
         except Exception as error:
 
