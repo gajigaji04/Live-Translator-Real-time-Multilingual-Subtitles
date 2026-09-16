@@ -4,6 +4,8 @@
   <head>
     <meta charset="UTF-8" />
 
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
     <title>Realtime Caption</title>
 
     <style>
@@ -18,6 +20,26 @@
         background: transparent;
 
         overflow: hidden;
+      }
+
+      #language-selector {
+        position: absolute;
+
+        top: 20px;
+        right: 20px;
+
+        padding: 8px 12px;
+
+        border: none;
+        border-radius: 6px;
+
+        background: rgba(0, 0, 0, 0.6);
+
+        color: white;
+
+        font-size: 16px;
+
+        cursor: pointer;
       }
 
       #caption {
@@ -50,26 +72,81 @@
   </head>
 
   <body>
+    <select id="language-selector">
+      <option value="KO">한국어</option>
+      <option value="EN">English</option>
+      <option value="JA">日本語</option>
+      <option value="ZH">中文</option>
+    </select>
+
     <div id="caption"></div>
 
     <script>
       const caption = document.getElementById("caption");
 
+      const languageSelector = document.getElementById("language-selector");
+
+      let latestCaption = null;
+
+      // =========================
+      // WebSocket
+      // =========================
+
       const socket = new WebSocket("ws://localhost:8765");
 
       socket.onopen = () => {
-        console.log("WebSocket connected");
+        console.log("[WebSocket] Connected");
       };
 
       socket.onmessage = (event) => {
-        const data = JSON.parse(event.data);
+        try {
+          const data = JSON.parse(event.data);
 
-        caption.textContent = data.text || "";
+          if (data.type !== "caption") {
+            return;
+          }
+
+          latestCaption = data;
+
+          updateCaption();
+        } catch (error) {
+          console.error("[WebSocket] " + "Invalid message:", error);
+        }
       };
 
       socket.onclose = () => {
-        console.log("WebSocket disconnected");
+        console.log("[WebSocket] Disconnected");
       };
+
+      socket.onerror = (error) => {
+        console.error("[WebSocket] Error:", error);
+      };
+
+      // =========================
+      // Language
+      // =========================
+
+      languageSelector.addEventListener("change", () => {
+        updateCaption();
+      });
+
+      // =========================
+      // Caption
+      // =========================
+
+      function updateCaption() {
+        if (!latestCaption) {
+          return;
+        }
+
+        const language = languageSelector.value;
+
+        const translations = latestCaption.translations || {};
+
+        const text = translations[language] || "";
+
+        caption.textContent = text;
+      }
     </script>
   </body>
 </html>

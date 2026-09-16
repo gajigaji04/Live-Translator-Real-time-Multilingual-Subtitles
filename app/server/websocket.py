@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import websockets
@@ -15,11 +16,17 @@ class CaptionServer:
 
         self.clients = set()
 
+    # =========================
+    # Client Connection
+    # =========================
+
     async def handler(
         self,
         websocket,
     ):
-        self.clients.add(websocket)
+        self.clients.add(
+            websocket
+        )
 
         print(
             f"[WebSocket] Client connected "
@@ -30,14 +37,27 @@ class CaptionServer:
 
             await websocket.wait_closed()
 
+        except Exception as error:
+
+            print(
+                "[WebSocket] Connection error:",
+                error,
+            )
+
         finally:
 
-            self.clients.discard(websocket)
+            self.clients.discard(
+                websocket
+            )
 
             print(
                 f"[WebSocket] Client disconnected "
                 f"({len(self.clients)})"
             )
+
+    # =========================
+    # Server Start
+    # =========================
 
     async def start(self):
 
@@ -52,11 +72,14 @@ class CaptionServer:
             f"ws://{self.host}:{self.port}"
         )
 
+    # =========================
+    # Broadcast
+    # =========================
+
     async def broadcast(
         self,
         data: dict,
     ):
-
         if not self.clients:
             return
 
@@ -65,27 +88,55 @@ class CaptionServer:
             ensure_ascii=False,
         )
 
-        disconnected = set()
+        clients = list(
+            self.clients
+        )
 
-        for client in self.clients:
+        results = await asyncio.gather(
+            *(
+                self._send(
+                    client,
+                    message,
+                )
+                for client in clients
+            ),
+            return_exceptions=True,
+        )
 
-            try:
+        for client, result in zip(
+            clients,
+            results,
+        ):
 
-                await client.send(
-                    message
+            if isinstance(
+                result,
+                Exception,
+            ):
+
+                self.clients.discard(
+                    client
                 )
 
-            except Exception as error:
+    # =========================
+    # Send
+    # =========================
 
-                print(
-                    "[WebSocket] Send error:",
-                    error,
-                )
+    async def _send(
+        self,
+        client,
+        message: str,
+    ):
+        try:
 
-                disconnected.add(client)
-
-        for client in disconnected:
-
-            self.clients.discard(
-                client
+            await client.send(
+                message
             )
+
+        except Exception as error:
+
+            print(
+                "[WebSocket] Send error:",
+                error,
+            )
+
+            raise
