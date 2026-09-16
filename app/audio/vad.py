@@ -1,7 +1,10 @@
+import time
+
 import numpy as np
 
 
 class SpeechSegmenter:
+
     def __init__(
         self,
         sample_rate: int = 16000,
@@ -31,6 +34,9 @@ class SpeechSegmenter:
         # 현재 발화의 시작 샘플 위치
         self.speech_start_sample: int | None = None
 
+        # 실제 음성이 시작된 monotonic clock
+        self.speech_start_clock: float | None = None
+
     def process(
         self,
         audio: np.ndarray,
@@ -51,19 +57,24 @@ class SpeechSegmenter:
         # 전체 오디오 위치 갱신
         self.total_samples += len(audio)
 
-        # -------------------------
+        # =========================
         # 음성
-        # -------------------------
+        # =========================
 
         if is_voice:
 
             if not self.is_speaking:
 
-                print("[VAD] Speech started")
+                print(
+                    "[VAD] Speech started"
+                )
 
-                # 이번 chunk가 발화의 시작점
                 self.speech_start_sample = (
                     chunk_start_sample
+                )
+
+                self.speech_start_clock = (
+                    time.perf_counter()
                 )
 
             self.is_speaking = True
@@ -73,22 +84,17 @@ class SpeechSegmenter:
 
             return None
 
-        # -------------------------
+        # =========================
         # 무음
-        # -------------------------
+        # =========================
 
         if not self.is_speaking:
-
             return None
 
-        # 음성 중이었다면
-        # 무음도 일단 버퍼에 포함
         self.buffer.append(audio)
 
         self.silence_samples += len(audio)
 
-        # 충분히 오래 침묵했으면
-        # 하나의 발화가 끝났다고 판단
         if (
             self.silence_samples
             >= self.min_silence_samples
@@ -100,10 +106,18 @@ class SpeechSegmenter:
 
             self.buffer.clear()
 
+            # 종료 전에 trailing silence 길이를 저장
+            silence_duration_samples = (
+                self.silence_samples
+            )
+
+            speech_start_clock = (
+                self.speech_start_clock
+            )
+
             self.is_speaking = False
             self.silence_samples = 0
 
-            # 너무 짧은 소리는 무시
             if len(segment) < self.min_speech_samples:
 
                 print(
@@ -111,28 +125,25 @@ class SpeechSegmenter:
                 )
 
                 self.speech_start_sample = None
+                self.speech_start_clock = None
 
                 return None
-
-            # -------------------------
-            # 발화 시간 계산
-            # -------------------------
 
             if self.speech_start_sample is None:
-
                 return None
+
+            # =========================
+            # Audio Timestamp
+            # =========================
 
             start_time = (
                 self.speech_start_sample
                 / self.sample_rate
             )
 
-            # 현재까지 받은 오디오에서
-            # 마지막 무음 구간을 제외한 위치를
-            # 실제 발화 종료 시점으로 사용한다.
             end_sample = (
                 self.total_samples
-                - self.silence_samples
+                - silence_duration_samples
             )
 
             end_time = (
@@ -150,13 +161,29 @@ class SpeechSegmenter:
                 f"({duration:.2f}s)"
             )
 
+            # =========================
+            # VAD Latency
+            # =========================
+
+            vad_latency = 0.0
+
+            if speech_start_clock is not None:
+
+                vad_latency = (
+                    time.perf_counter()
+                    - speech_start_clock
+                )
+
             result = {
                 "audio": segment,
                 "start_time": start_time,
                 "end_time": end_time,
+                "speech_duration": duration,
+                "vad_latency": vad_latency,
             }
 
             self.speech_start_sample = None
+            self.speech_start_clock = None
 
             return result
 

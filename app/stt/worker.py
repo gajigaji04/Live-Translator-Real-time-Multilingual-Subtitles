@@ -43,7 +43,9 @@ class STTWorker:
                 if segment_result is None:
                     continue
 
-                segment = segment_result["audio"]
+                segment = segment_result[
+                    "audio"
+                ]
 
                 start_time = segment_result[
                     "start_time"
@@ -53,25 +55,29 @@ class STTWorker:
                     "end_time"
                 ]
 
-                # -------------------------
-                # Latency 측정 시작
-                # -------------------------
-
-                pipeline_start = (
-                    time.perf_counter()
+                speech_duration = (
+                    segment_result[
+                        "speech_duration"
+                    ]
                 )
 
-                # -------------------------
+                vad_latency = (
+                    segment_result[
+                        "vad_latency"
+                    ]
+                )
+
+                # =========================
                 # STT
-                # -------------------------
+                # =========================
+
+                stt_start = (
+                    time.perf_counter()
+                )
 
                 print(
                     "[STT Worker] "
                     "Transcribing..."
-                )
-
-                stt_start = (
-                    time.perf_counter()
                 )
 
                 result = await asyncio.to_thread(
@@ -79,7 +85,7 @@ class STTWorker:
                     segment,
                 )
 
-                stt_elapsed = (
+                stt_latency = (
                     time.perf_counter()
                     - stt_start
                 )
@@ -89,9 +95,9 @@ class STTWorker:
                 if not text:
                     continue
 
-                # -------------------------
-                # 결과에 시간 정보 추가
-                # -------------------------
+                # =========================
+                # Result Metadata
+                # =========================
 
                 result["start_time"] = (
                     start_time
@@ -101,12 +107,16 @@ class STTWorker:
                     end_time
                 )
 
-                result["stt_latency"] = (
-                    stt_elapsed
+                result["speech_duration"] = (
+                    speech_duration
                 )
 
-                result["pipeline_start"] = (
-                    pipeline_start
+                result["vad_latency"] = (
+                    vad_latency
+                )
+
+                result["stt_latency"] = (
+                    stt_latency
                 )
 
                 await self.result_queue.put(

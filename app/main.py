@@ -67,16 +67,13 @@ async def process_results(
       ↓
     Translation
       ↓
-    Caption 생성
+    Caption
       ↓
     WebSocket
       ↓
     TXT
 
-    순서로 처리한다.
-
-    각 단계의 처리 시간을 측정해서
-    실시간 번역 시스템의 latency를 확인할 수 있다.
+    각 단계의 처리 시간을 측정한다.
     """
 
     print("[Result Processor] Started")
@@ -84,6 +81,8 @@ async def process_results(
     while True:
 
         result = await result_queue.get()
+
+        processing_start = time.perf_counter()
 
         try:
 
@@ -106,6 +105,34 @@ async def process_results(
             )
 
             # =========================
+            # Speech Duration
+            # =========================
+
+            start_time = result.get(
+                "start_time",
+                0.0,
+            )
+
+            end_time = result.get(
+                "end_time",
+                0.0,
+            )
+
+            speech_duration = max(
+                0.0,
+                end_time - start_time,
+            )
+
+            # =========================
+            # VAD Latency
+            # =========================
+
+            vad_latency = result.get(
+                "vad_latency",
+                0.0,
+            )
+
+            # =========================
             # STT Latency
             # =========================
 
@@ -125,7 +152,6 @@ async def process_results(
 
             for target_language in TARGET_LANGUAGES:
 
-                # 같은 언어면 번역하지 않는다.
                 if (
                     target_language.lower()
                     == source_language.lower()
@@ -148,12 +174,10 @@ async def process_results(
                     )
                 )
 
-            # 번역 시작 시간
             translation_start = (
                 time.perf_counter()
             )
 
-            # 여러 언어를 동시에 번역한다.
             if translation_tasks:
 
                 translated_results = (
@@ -182,8 +206,6 @@ async def process_results(
                             f"{translated}"
                         )
 
-                        # 특정 언어의 번역이 실패해도
-                        # 다른 언어의 결과는 유지한다.
                         translations[
                             target_language
                         ] = ""
@@ -212,14 +234,8 @@ async def process_results(
                 source_language=source_language,
                 source_text=text,
                 translations=translations,
-                start_time=result.get(
-                    "start_time",
-                    0.0,
-                ),
-                end_time=result.get(
-                    "end_time",
-                    0.0,
-                ),
+                start_time=start_time,
+                end_time=end_time,
             )
 
             # =========================
@@ -234,31 +250,27 @@ async def process_results(
             # TXT Output
             # =========================
 
+            output_start = (
+                time.perf_counter()
+            )
+
             await output.write(
                 caption
             )
 
-            # =========================
-            # Total Latency
-            # =========================
-
-            pipeline_start = result.get(
-                "pipeline_start"
+            output_latency = (
+                time.perf_counter()
+                - output_start
             )
 
-            if pipeline_start is not None:
+            # =========================
+            # Total Processing
+            # =========================
 
-                total_latency = (
-                    time.perf_counter()
-                    - pipeline_start
-                )
-
-            else:
-
-                total_latency = (
-                    stt_latency
-                    + translation_latency
-                )
+            processing_latency = (
+                time.perf_counter()
+                - processing_start
+            )
 
             # =========================
             # Latency Log
@@ -269,18 +281,33 @@ async def process_results(
             )
 
             print(
-                f"  STT: "
+                f"  Speech Duration: "
+                f"{speech_duration:.3f}s"
+            )
+
+            print(
+                f"  VAD:             "
+                f"{vad_latency:.3f}s"
+            )
+
+            print(
+                f"  STT:             "
                 f"{stt_latency:.3f}s"
             )
 
             print(
-                f"  Translation: "
+                f"  Translation:     "
                 f"{translation_latency:.3f}s"
             )
 
             print(
-                f"  Total: "
-                f"{total_latency:.3f}s"
+                f"  Output:          "
+                f"{output_latency:.3f}s"
+            )
+
+            print(
+                f"  Processing:      "
+                f"{processing_latency:.3f}s"
             )
 
         except Exception as error:
