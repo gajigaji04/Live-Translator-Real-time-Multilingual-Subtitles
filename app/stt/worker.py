@@ -1,5 +1,5 @@
 import asyncio
-import numpy as np
+import time
 
 from app.audio.vad import SpeechSegmenter
 from app.stt.whisper import WhisperSTT
@@ -26,9 +26,7 @@ class STTWorker:
 
     async def run(self):
 
-        print(
-            "[STT Worker] Started"
-        )
+        print("[STT Worker] Started")
 
         while True:
 
@@ -45,31 +43,45 @@ class STTWorker:
                 if segment_result is None:
                     continue
 
-                # -------------------------
-                # VAD 결과
-                # -------------------------
-
                 segment = segment_result["audio"]
 
-                start_time = (
-                    segment_result["start_time"]
+                start_time = segment_result[
+                    "start_time"
+                ]
+
+                end_time = segment_result[
+                    "end_time"
+                ]
+
+                # -------------------------
+                # Latency 측정 시작
+                # -------------------------
+
+                pipeline_start = (
+                    time.perf_counter()
                 )
 
-                end_time = (
-                    segment_result["end_time"]
-                )
+                # -------------------------
+                # STT
+                # -------------------------
 
                 print(
                     "[STT Worker] "
                     "Transcribing..."
                 )
 
-                # Whisper는 CPU를 오래 점유할 수 있으므로
-                # asyncio event loop를 막지 않도록
-                # 별도 thread에서 실행한다.
+                stt_start = (
+                    time.perf_counter()
+                )
+
                 result = await asyncio.to_thread(
                     self.stt.transcribe,
                     segment,
+                )
+
+                stt_elapsed = (
+                    time.perf_counter()
+                    - stt_start
                 )
 
                 text = result["text"]
@@ -78,11 +90,24 @@ class STTWorker:
                     continue
 
                 # -------------------------
-                # 시간 정보 추가
+                # 결과에 시간 정보 추가
                 # -------------------------
 
-                result["start_time"] = start_time
-                result["end_time"] = end_time
+                result["start_time"] = (
+                    start_time
+                )
+
+                result["end_time"] = (
+                    end_time
+                )
+
+                result["stt_latency"] = (
+                    stt_elapsed
+                )
+
+                result["pipeline_start"] = (
+                    pipeline_start
+                )
 
                 await self.result_queue.put(
                     result

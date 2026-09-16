@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 from app.audio.microphone import MicrophoneStream
 from app.config import (
@@ -73,6 +74,9 @@ async def process_results(
     TXT
 
     순서로 처리한다.
+
+    각 단계의 처리 시간을 측정해서
+    실시간 번역 시스템의 latency를 확인할 수 있다.
     """
 
     print("[Result Processor] Started")
@@ -99,6 +103,15 @@ async def process_results(
             print(
                 f"[{source_language}] "
                 f"{text}"
+            )
+
+            # =========================
+            # STT Latency
+            # =========================
+
+            stt_latency = result.get(
+                "stt_latency",
+                0.0,
             )
 
             translations = {}
@@ -134,6 +147,11 @@ async def process_results(
                         target_language,
                     )
                 )
+
+            # 번역 시작 시간
+            translation_start = (
+                time.perf_counter()
+            )
 
             # 여러 언어를 동시에 번역한다.
             if translation_tasks:
@@ -181,13 +199,18 @@ async def process_results(
                         f"{translated}"
                     )
 
+            translation_latency = (
+                time.perf_counter()
+                - translation_start
+            )
+
             # =========================
             # Caption 생성
             # =========================
 
             caption = Caption(
                 source_language=source_language,
-                source_text=text,   
+                source_text=text,
                 translations=translations,
                 start_time=result.get(
                     "start_time",
@@ -196,8 +219,8 @@ async def process_results(
                 end_time=result.get(
                     "end_time",
                     0.0,
-            ),
-        )
+                ),
+            )
 
             # =========================
             # WebSocket
@@ -211,7 +234,54 @@ async def process_results(
             # TXT Output
             # =========================
 
-            # OBS에서 사용할 기본 언어.
+            await output.write(
+                caption
+            )
+
+            # =========================
+            # Total Latency
+            # =========================
+
+            pipeline_start = result.get(
+                "pipeline_start"
+            )
+
+            if pipeline_start is not None:
+
+                total_latency = (
+                    time.perf_counter()
+                    - pipeline_start
+                )
+
+            else:
+
+                total_latency = (
+                    stt_latency
+                    + translation_latency
+                )
+
+            # =========================
+            # Latency Log
+            # =========================
+
+            print(
+                "[Latency]"
+            )
+
+            print(
+                f"  STT: "
+                f"{stt_latency:.3f}s"
+            )
+
+            print(
+                f"  Translation: "
+                f"{translation_latency:.3f}s"
+            )
+
+            print(
+                f"  Total: "
+                f"{total_latency:.3f}s"
+            )
 
         except Exception as error:
 
