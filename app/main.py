@@ -7,6 +7,7 @@ from app.config import (
     WS_PORT,
     CAPTION_FILE,
 )
+from app.output.caption import Caption
 from app.output.text_file import TextFileOutput
 from app.server.websocket import CaptionServer
 from app.stt.worker import STTWorker
@@ -65,6 +66,8 @@ async def process_results(
       ↓
     Translation
       ↓
+    Caption 생성
+      ↓
     WebSocket
       ↓
     TXT
@@ -101,16 +104,15 @@ async def process_results(
             translations = {}
 
             # =========================
-            # Translate
+            # Translation
             # =========================
 
             translation_tasks = []
-
             target_languages = []
 
             for target_language in TARGET_LANGUAGES:
 
-                # 같은 언어면 번역할 필요 없음
+                # 같은 언어면 번역하지 않는다.
                 if (
                     target_language.lower()
                     == source_language.lower()
@@ -133,7 +135,7 @@ async def process_results(
                     )
                 )
 
-            # 여러 언어를 동시에 번역
+            # 여러 언어를 동시에 번역한다.
             if translation_tasks:
 
                 translated_results = (
@@ -162,6 +164,8 @@ async def process_results(
                             f"{translated}"
                         )
 
+                        # 특정 언어의 번역이 실패해도
+                        # 다른 언어의 결과는 유지한다.
                         translations[
                             target_language
                         ] = ""
@@ -178,43 +182,50 @@ async def process_results(
                     )
 
             # =========================
+            # Caption 생성
+            # =========================
+
+            caption = Caption(
+                source_language=source_language,
+                source_text=text,
+                translations=translations,
+            )
+
+            # =========================
             # WebSocket
             # =========================
 
             await server.broadcast(
-                {
-                    "type": "caption",
-                    "status": "final",
-                    "source_language":
-                        source_language,
-                    "source_text": text,
-                    "translations":
-                        translations,
-                }
+                caption.to_dict()
             )
 
             # =========================
             # TXT Output
             # =========================
 
-            # OBS에서 사용할 기본 언어
+            # OBS에서 사용할 기본 언어.
             # 현재는 일본어를 우선 사용한다.
 
             output_text = ""
 
             if "JA" in translations:
+
                 output_text = translations["JA"]
 
             elif "EN" in translations:
+
                 output_text = translations["EN"]
 
             elif "ZH" in translations:
+
                 output_text = translations["ZH"]
 
             else:
+
                 output_text = text
 
             if output_text:
+
                 await output.write(
                     output_text
                 )
@@ -348,6 +359,14 @@ async def main():
 
 if __name__ == "__main__":
 
-    asyncio.run(
-        main()
-    )
+    try:
+
+        asyncio.run(
+            main()
+        )
+
+    except KeyboardInterrupt:
+
+        print(
+            "\n👋 Translator stopped."
+        )
