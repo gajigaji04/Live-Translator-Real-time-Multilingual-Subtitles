@@ -5,5 +5,5 @@ sounddevice>=0.5.1
 numpy>=1.26.0
 websockets>=15.0
 python-dotenv>=1.1.0
-aiohttp>=3.11.0
+aiohttp>=3.14.5
 openai>=1.0.0
