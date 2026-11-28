@@ -6,9 +6,13 @@ from app.server.http import OverlayServer
 from app.audio.microphone import MicrophoneStream
 from app.config import (
     TARGET_LANGUAGES,
+    SUPPORTED_LANGUAGES,
     WS_HOST,
     WS_PORT,
+    OVERLAY_HOST,
+    OVERLAY_PORT,
     CAPTION_FILE,
+    CAPTION_LANGUAGE,
 )
 from app.output.caption import Caption
 from app.output.text_file import TextFileOutput
@@ -29,27 +33,15 @@ async def feed_audio(
     Microphone에서 들어오는 오디오를
     STT Worker용 Queue로 전달한다.
 
-    Microphone과 STT 처리를 분리해서
-    Whisper가 실행되는 동안에도
-    마이크 입력을 계속 받을 수 있게 한다.
+    Microphone 입력과 STT 처리를 분리해서
+    Whisper 처리 중에도 마이크 입력을 계속 받는다.
     """
 
     print("[Audio Producer] Started")
 
     async for chunk in microphone.read():
 
-        try:
-            audio_queue.put_nowait(
-                chunk
-            )
-
-        except asyncio.QueueFull:
-
-            print(
-                "[Audio Producer] "
-                "STT queue full - "
-                "dropping chunk"
-            )
+        await audio_queue.put(chunk)
 
 
 # =========================
@@ -107,6 +99,27 @@ async def process_results(
             )
 
             # =========================
+            # 중간 결과 (번역/txt 저장 없이 화면에만 표시)
+            # =========================
+
+            if result.get("status") == "partial":
+
+                partial_caption = Caption(
+                    source_language=source_language,
+                    source_text=text,
+                    translations={},
+                    start_time=result.get("start_time", 0.0),
+                    end_time=result.get("end_time", 0.0),
+                    status="partial",
+                )
+
+                await server.broadcast(
+                    partial_caption.to_dict()
+                )
+
+                continue
+
+            # =========================
             # Speech Duration
             # =========================
 
@@ -152,6 +165,14 @@ async def process_results(
             translation_tasks = []
             target_languages = []
 
+            # 지원하지 않는 언어로 감지되면(오감지 포함)
+            # source 언어를 넘기지 않고 번역 API의 자동 감지에 맡긴다.
+            api_source_language = (
+                source_language
+                if source_language.upper() in SUPPORTED_LANGUAGES
+                else ""
+            )
+
             for target_language in TARGET_LANGUAGES:
 
                 if (
@@ -171,7 +192,7 @@ async def process_results(
                 translation_tasks.append(
                     translator.translate(
                         text,
-                        source_language,
+                        api_source_language,
                         target_language,
                     )
                 )
@@ -347,7 +368,7 @@ async def main():
 
     # Microphone과 STT Worker 사이의 Queue
     audio_queue = asyncio.Queue(
-        maxsize=100
+        maxsize=20
     )
 
     # STT 결과 Queue
@@ -361,6 +382,8 @@ async def main():
     )
 
     translator = Translator()
+
+    await translator.start()
 
     # =========================
     # WebSocket Server
@@ -376,12 +399,13 @@ async def main():
     # =========================
 
     overlay_server = OverlayServer(
-        "localhost",
-        3000,
+        OVERLAY_HOST,
+        OVERLAY_PORT,
     )
 
     output = TextFileOutput(
-        CAPTION_FILE
+        CAPTION_FILE,
+        CAPTION_LANGUAGE,
     )
 
     # =========================
@@ -428,6 +452,7 @@ async def main():
             audio_task,
             stt_task,
             result_task,
+            return_exceptions=True,
         )
 
     except KeyboardInterrupt:
@@ -443,7 +468,6 @@ async def main():
             stt_task,
             result_task,
         ):
-
             task.cancel()
 
         await asyncio.gather(
@@ -453,6 +477,7 @@ async def main():
             return_exceptions=True,
         )
 
+        await translator.close()
 
 # =========================
 # Entry Point

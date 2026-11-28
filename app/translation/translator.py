@@ -11,9 +11,42 @@ from app.config import (
 class Translator:
 
     def __init__(self):
-        self.provider = (
-            TRANSLATION_PROVIDER.lower()
-        )
+        self.provider = TRANSLATION_PROVIDER.lower()
+
+        self.session: aiohttp.ClientSession | None = None
+
+    # =========================
+    # Session
+    # =========================
+
+    async def start(self):
+        """
+        번역 API 요청에 사용할 HTTP Session을 생성한다.
+
+        프로그램 실행 중 하나의 Session을 재사용해서
+        매번 HTTP 연결을 새로 생성하는 비용을 줄인다.
+        """
+
+        if self.session is None:
+
+            timeout = aiohttp.ClientTimeout(
+                total=10
+            )
+
+            self.session = aiohttp.ClientSession(
+                timeout=timeout
+            )
+
+    async def close(self):
+        """
+        HTTP Session을 안전하게 종료한다.
+        """
+
+        if self.session is not None:
+
+            await self.session.close()
+
+            self.session = None
 
     async def translate(
         self,
@@ -32,7 +65,12 @@ class Translator:
         ):
             return text
 
+        # Session이 아직 없으면 생성한다.
+        if self.session is None:
+            await self.start()
+
         if self.provider == "deepl":
+
             return await self._deepl(
                 text,
                 source_language,
@@ -40,6 +78,7 @@ class Translator:
             )
 
         if self.provider == "openai":
+
             return await self._openai(
                 text,
                 source_language,
@@ -63,8 +102,15 @@ class Translator:
     ) -> str:
 
         if not DEEPL_API_KEY:
+
             raise RuntimeError(
                 "DEEPL_API_KEY is not configured."
+            )
+
+        if self.session is None:
+
+            raise RuntimeError(
+                "Translator session is not started."
             )
 
         url = (
@@ -85,48 +131,41 @@ class Translator:
         }
 
         if source_language:
+
             data["source_lang"] = (
                 source_language.upper()
             )
 
-        timeout = aiohttp.ClientTimeout(
-            total=10
-        )
+        async with self.session.post(
+            url,
+            headers=headers,
+            data=data,
+        ) as response:
 
-        async with aiohttp.ClientSession(
-            timeout=timeout
-        ) as session:
+            if response.status != 200:
 
-            async with session.post(
-                url,
-                headers=headers,
-                data=data,
-            ) as response:
+                body = await response.text()
 
-                if response.status != 200:
-
-                    body = await response.text()
-
-                    raise RuntimeError(
-                        f"DeepL error: "
-                        f"{response.status} "
-                        f"{body}"
-                    )
-
-                result = await response.json()
-
-                translations = result.get(
-                    "translations",
-                    [],
+                raise RuntimeError(
+                    f"DeepL error: "
+                    f"{response.status} "
+                    f"{body}"
                 )
 
-                if not translations:
-                    return ""
+            result = await response.json()
 
-                return translations[0].get(
-                    "text",
-                    "",
-                )
+            translations = result.get(
+                "translations",
+                [],
+            )
+
+            if not translations:
+                return ""
+
+            return translations[0].get(
+                "text",
+                "",
+            )
 
     # =========================
     # OpenAI
@@ -140,8 +179,15 @@ class Translator:
     ) -> str:
 
         if not OPENAI_API_KEY:
+
             raise RuntimeError(
                 "OPENAI_API_KEY is not configured."
+            )
+
+        if self.session is None:
+
+            raise RuntimeError(
+                "Translator session is not started."
             )
 
         url = (
@@ -155,10 +201,15 @@ class Translator:
                 "application/json",
         }
 
+        source_part = (
+            f"from {source_language} "
+            if source_language
+            else ""
+        )
+
         prompt = (
-            f"Translate the following text from "
-            f"{source_language} to "
-            f"{target_language}.\n\n"
+            f"Translate the following text "
+            f"{source_part}to {target_language}.\n\n"
             f"Return only the translation.\n\n"
             f"Text:\n{text}"
         )
@@ -174,34 +225,26 @@ class Translator:
             "temperature": 0,
         }
 
-        timeout = aiohttp.ClientTimeout(
-            total=10
-        )
+        async with self.session.post(
+            url,
+            headers=headers,
+            json=payload,
+        ) as response:
 
-        async with aiohttp.ClientSession(
-            timeout=timeout
-        ) as session:
+            if response.status != 200:
 
-            async with session.post(
-                url,
-                headers=headers,
-                json=payload,
-            ) as response:
+                body = await response.text()
 
-                if response.status != 200:
-
-                    body = await response.text()
-
-                    raise RuntimeError(
-                        f"OpenAI error: "
-                        f"{response.status} "
-                        f"{body}"
-                    )
-
-                result = await response.json()
-
-                return (
-                    result["choices"][0]
-                    ["message"]["content"]
-                    .strip()
+                raise RuntimeError(
+                    f"OpenAI error: "
+                    f"{response.status} "
+                    f"{body}"
                 )
+
+            result = await response.json()
+
+            return (
+                result["choices"][0]
+                ["message"]["content"]
+                .strip()
+            )
