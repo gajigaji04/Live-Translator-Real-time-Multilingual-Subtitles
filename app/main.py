@@ -1,12 +1,20 @@
 import asyncio
+import time
+
+from app.server.http import OverlayServer
 
 from app.audio.microphone import MicrophoneStream
 from app.config import (
     TARGET_LANGUAGES,
+    SUPPORTED_LANGUAGES,
     WS_HOST,
     WS_PORT,
+    OVERLAY_HOST,
+    OVERLAY_PORT,
     CAPTION_FILE,
+    CAPTION_LANGUAGE,
 )
+from app.output.caption import Caption
 from app.output.text_file import TextFileOutput
 from app.server.websocket import CaptionServer
 from app.stt.worker import STTWorker
@@ -25,27 +33,15 @@ async def feed_audio(
     Microphone에서 들어오는 오디오를
     STT Worker용 Queue로 전달한다.
 
-    Microphone과 STT 처리를 분리해서
-    Whisper가 실행되는 동안에도
-    마이크 입력을 계속 받을 수 있게 한다.
+    Microphone 입력과 STT 처리를 분리해서
+    Whisper 처리 중에도 마이크 입력을 계속 받는다.
     """
 
     print("[Audio Producer] Started")
 
     async for chunk in microphone.read():
 
-        try:
-            audio_queue.put_nowait(
-                chunk
-            )
-
-        except asyncio.QueueFull:
-
-            print(
-                "[Audio Producer] "
-                "STT queue full - "
-                "dropping chunk"
-            )
+        await audio_queue.put(chunk)
 
 
 # =========================
@@ -65,11 +61,13 @@ async def process_results(
       ↓
     Translation
       ↓
+    Caption
+      ↓
     WebSocket
       ↓
     TXT
 
-    순서로 처리한다.
+    각 단계의 처리 시간을 측정한다.
     """
 
     print("[Result Processor] Started")
@@ -77,6 +75,8 @@ async def process_results(
     while True:
 
         result = await result_queue.get()
+
+        processing_start = time.perf_counter()
 
         try:
 
@@ -98,19 +98,83 @@ async def process_results(
                 f"{text}"
             )
 
+            # =========================
+            # 중간 결과 (번역/txt 저장 없이 화면에만 표시)
+            # =========================
+
+            if result.get("status") == "partial":
+
+                partial_caption = Caption(
+                    source_language=source_language,
+                    source_text=text,
+                    translations={},
+                    start_time=result.get("start_time", 0.0),
+                    end_time=result.get("end_time", 0.0),
+                    status="partial",
+                )
+
+                await server.broadcast(
+                    partial_caption.to_dict()
+                )
+
+                continue
+
+            # =========================
+            # Speech Duration
+            # =========================
+
+            start_time = result.get(
+                "start_time",
+                0.0,
+            )
+
+            end_time = result.get(
+                "end_time",
+                0.0,
+            )
+
+            speech_duration = max(
+                0.0,
+                end_time - start_time,
+            )
+
+            # =========================
+            # VAD Latency
+            # =========================
+
+            vad_latency = result.get(
+                "vad_latency",
+                0.0,
+            )
+
+            # =========================
+            # STT Latency
+            # =========================
+
+            stt_latency = result.get(
+                "stt_latency",
+                0.0,
+            )
+
             translations = {}
 
             # =========================
-            # Translate
+            # Translation
             # =========================
 
             translation_tasks = []
-
             target_languages = []
+
+            # 지원하지 않는 언어로 감지되면(오감지 포함)
+            # source 언어를 넘기지 않고 번역 API의 자동 감지에 맡긴다.
+            api_source_language = (
+                source_language
+                if source_language.upper() in SUPPORTED_LANGUAGES
+                else ""
+            )
 
             for target_language in TARGET_LANGUAGES:
 
-                # 같은 언어면 번역할 필요 없음
                 if (
                     target_language.lower()
                     == source_language.lower()
@@ -128,12 +192,15 @@ async def process_results(
                 translation_tasks.append(
                     translator.translate(
                         text,
-                        source_language,
+                        api_source_language,
                         target_language,
                     )
                 )
 
-            # 여러 언어를 동시에 번역
+            translation_start = (
+                time.perf_counter()
+            )
+
             if translation_tasks:
 
                 translated_results = (
@@ -177,47 +244,94 @@ async def process_results(
                         f"{translated}"
                     )
 
+            translation_latency = (
+                time.perf_counter()
+                - translation_start
+            )
+
+            # =========================
+            # Caption 생성
+            # =========================
+
+            caption = Caption(
+                source_language=source_language,
+                source_text=text,
+                translations=translations,
+                start_time=start_time,
+                end_time=end_time,
+            )
+
             # =========================
             # WebSocket
             # =========================
 
             await server.broadcast(
-                {
-                    "type": "caption",
-                    "status": "final",
-                    "source_language":
-                        source_language,
-                    "source_text": text,
-                    "translations":
-                        translations,
-                }
+                caption.to_dict()
             )
 
             # =========================
             # TXT Output
             # =========================
 
-            # OBS에서 사용할 기본 언어
-            # 현재는 일본어를 우선 사용한다.
+            output_start = (
+                time.perf_counter()
+            )
 
-            output_text = ""
+            await output.write(
+                caption
+            )
 
-            if "JA" in translations:
-                output_text = translations["JA"]
+            output_latency = (
+                time.perf_counter()
+                - output_start
+            )
 
-            elif "EN" in translations:
-                output_text = translations["EN"]
+            # =========================
+            # Total Processing
+            # =========================
 
-            elif "ZH" in translations:
-                output_text = translations["ZH"]
+            processing_latency = (
+                time.perf_counter()
+                - processing_start
+            )
 
-            else:
-                output_text = text
+            # =========================
+            # Latency Log
+            # =========================
 
-            if output_text:
-                await output.write(
-                    output_text
-                )
+            print(
+                "[Latency]"
+            )
+
+            print(
+                f"  Speech Duration: "
+                f"{speech_duration:.3f}s"
+            )
+
+            print(
+                f"  VAD:             "
+                f"{vad_latency:.3f}s"
+            )
+
+            print(
+                f"  STT:             "
+                f"{stt_latency:.3f}s"
+            )
+
+            print(
+                f"  Translation:     "
+                f"{translation_latency:.3f}s"
+            )
+
+            print(
+                f"  Output:          "
+                f"{output_latency:.3f}s"
+            )
+
+            print(
+                f"  Processing:      "
+                f"{processing_latency:.3f}s"
+            )
 
         except Exception as error:
 
@@ -254,7 +368,7 @@ async def main():
 
     # Microphone과 STT Worker 사이의 Queue
     audio_queue = asyncio.Queue(
-        maxsize=100
+        maxsize=20
     )
 
     # STT 결과 Queue
@@ -269,13 +383,29 @@ async def main():
 
     translator = Translator()
 
+    await translator.start()
+
+    # =========================
+    # WebSocket Server
+    # =========================
+
     server = CaptionServer(
         WS_HOST,
         WS_PORT,
     )
 
+    # =========================
+    # Overlay HTTP Server
+    # =========================
+
+    overlay_server = OverlayServer(
+        OVERLAY_HOST,
+        OVERLAY_PORT,
+    )
+
     output = TextFileOutput(
-        CAPTION_FILE
+        CAPTION_FILE,
+        CAPTION_LANGUAGE,
     )
 
     # =========================
@@ -283,6 +413,12 @@ async def main():
     # =========================
 
     await server.start()
+
+    # =========================
+    # Overlay HTTP Server
+    # =========================
+
+    await overlay_server.start()
 
     # =========================
     # Tasks
@@ -316,6 +452,7 @@ async def main():
             audio_task,
             stt_task,
             result_task,
+            return_exceptions=True,
         )
 
     except KeyboardInterrupt:
@@ -331,7 +468,6 @@ async def main():
             stt_task,
             result_task,
         ):
-
             task.cancel()
 
         await asyncio.gather(
@@ -341,6 +477,7 @@ async def main():
             return_exceptions=True,
         )
 
+        await translator.close()
 
 # =========================
 # Entry Point
@@ -348,6 +485,14 @@ async def main():
 
 if __name__ == "__main__":
 
-    asyncio.run(
-        main()
-    )
+    try:
+
+        asyncio.run(
+            main()
+        )
+
+    except KeyboardInterrupt:
+
+        print(
+            "\n👋 Translator stopped."
+        )
